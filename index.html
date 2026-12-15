@@ -1830,6 +1830,8 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
         <div class="container">
             <div class="header">
                 <h1 id="programTitle"><span class="t-main">Sistema de Intervenciones</span> <span class="t-acc">LAE Valdivia</span></h1>
+                <a id="climaValdivia" class="clima" href="https://open-meteo.com/" target="_blank" rel="noopener" title="Datos del clima: Open-Meteo.com" hidden></a>
+                <span class="hdr-corte"></span>
                 <button class="edit-title-btn" onclick="editarTitulo()">✏️ Editar título</button>
                 <div class="sync-status" id="syncStatus">✅ Conectado a la nube</div>
                 <div id="errorDisplay" class="error-message"></div>
@@ -1958,6 +1960,13 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
                                 <span>✅ Atendidos: <b id="statAtendidos">0</b> de <span id="statVigentes2">0</span></span>
                                 <span>📵 Ingresos sin contacto: <b id="statSinContacto">0</b></span>
                             </div>
+                        </div>
+                        <div class="hoy-bloque">
+                            <div class="rs-grid">
+                                <button type="button" class="rs-item ok hoy-btn" id="hoyBtnJov" aria-expanded="false" onclick="verDetalleHoy('jov')"><span>Atendidos hoy ▾</span><b id="hoyJov">0</b></button>
+                                <button type="button" class="rs-item flex hoy-btn" id="hoyBtnInt" aria-expanded="false" onclick="verDetalleHoy('int')"><span>Intervenciones hoy ▾</span><b id="hoyInt">0</b></button>
+                            </div>
+                            <div id="hoyDetalle" class="hoy-det" hidden></div>
                         </div>
                         <div style="margin-top:10px;"><button class="btn-small btn-excel" onclick="abrirExpMes()">📥 Exportar directas</button></div>
                     </div>
@@ -3047,6 +3056,35 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
             }
         }
 
+        // Tarjetas del día: jóvenes atendidos HOY e intervenciones de HOY (sin importar los filtros). Al pinchar muestran el detalle.
+        let detalleHoyAbierto = '';   // '' | 'jov' | 'int'
+        function verDetalleHoy(cual) {
+            detalleHoyAbierto = detalleHoyAbierto === cual ? '' : cual;
+            actualizarTarjetasHoy();
+        }
+        function actualizarTarjetasHoy() {
+            const det = document.getElementById('hoyDetalle');
+            if (!det) return;
+            const hoy = getFechaLocal();
+            const lista = intervenciones.filter(i => cuentaEnPanel(i) && (i.fecha || '').slice(0, 10) === hoy);
+            const porJoven = {};
+            lista.forEach(i => (porJoven[i.joven] || (porJoven[i.joven] = [])).push(i));
+            const nombres = Object.keys(porJoven).sort((a, b) => a.localeCompare(b, 'es'));
+            document.getElementById('hoyJov').textContent = nombres.length;
+            document.getElementById('hoyInt').textContent = lista.length;
+            document.getElementById('hoyBtnJov').setAttribute('aria-expanded', detalleHoyAbierto === 'jov');
+            document.getElementById('hoyBtnInt').setAttribute('aria-expanded', detalleHoyAbierto === 'int');
+            det.hidden = !detalleHoyAbierto;
+            if (!detalleHoyAbierto) return;
+            const titulo = `<div class="hoy-tit">${detalleHoyAbierto === 'jov' ? 'Jóvenes atendidos' : 'Intervenciones'} · ${hoy.slice(8, 10)}/${hoy.slice(5, 7)}</div>`;
+            if (!lista.length) { det.innerHTML = titulo + '<div>Aún no hay intervenciones registradas hoy.</div>'; return; }
+            const info = i => `${escHtml(i.tipo || '')} · ${i.parametro === 'directa' ? 'Directa' : 'Indirecta'} · ${i.estado === 'lista' ? 'Lista' : 'Pendiente'}<small>${(i.interventores || []).map(escHtml).join(', ')}</small>`;
+            det.innerHTML = titulo + (detalleHoyAbierto === 'jov'
+                ? nombres.map(n => `<div class="hoy-fila"><b>${escHtml(n)}</b><span>${porJoven[n].length} ${porJoven[n].length === 1 ? 'intervención' : 'intervenciones'}<small>${porJoven[n].map(i => escHtml(i.tipo || '')).join(', ')}</small></span></div>`).join('')
+                : nombres.map(n => porJoven[n].map(i => `<div class="hoy-fila"><b>${escHtml(n)}</b><span>${info(i)}</span></div>`).join('')).join(''));
+        }
+        setInterval(() => { try { actualizarTarjetasHoy(); } catch (e) {} }, 60000);   // cambia solo al pasar la medianoche
+
         // ACTUALIZAR ESTADÍSTICAS GENERALES
         function actualizarEstadisticas() {
             // Mismos filtros (joven y fechas) que los gráficos, para que todo coincida
@@ -3069,6 +3107,7 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
             _set('pctDirectas', pct(directas, total)); _set('pctIndirectas', pct(indirectas, total));
             _set('statVigentes', _vig.length); _set('statVigentes2', _vig.length);
             _set('statAtendidos', _aten); _set('statSinContacto', _sc);
+            try { actualizarTarjetasHoy(); } catch (e) { console.error('Gráfico del día:', e); }
         }
 
         // ACTUALIZAR GRÁFICO CIRCULAR (Directas vs Indirectas)
@@ -3740,78 +3779,7 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
             const r = mn !== null && mx !== null ? `entre ${mn} y ${mx}` : mn !== null ? `${mn} o más` : `hasta ${mx}`;
             return `${r} ${k === 'dir' ? 'intervenciones directas' : k === 'ind' ? 'intervenciones indirectas' : 'intervenciones'}`;
         }
-        // Barras horizontales agrupadas: los jóvenes con valores tienen filas altas (barras visibles); los de 0 solo su nombre
-        function graficoBarrasSvg(items, series, rowBajo, rowAlto, fs, W = 700) {
-            const mr = 22, top = 4, axisH = fs + 12;
-            const maxLab = Math.max(1, ...items.map(i => i.label.length));
-            const fsV = Math.min(9, fs + 2.5);   // nombres de jóvenes con valores, un poco más grandes
-            const ml = Math.min(W * 0.42, Math.ceil(maxLab * fsV * 0.52) + 14);
-            const maxV = Math.max(1, ...items.flatMap(i => i.vals));
-            const paso = maxV <= 5 ? 1 : Math.ceil(maxV / 5);
-            const topV = Math.ceil(maxV / paso) * paso;
-            const iw = W - ml - mr, n = series.length;
-            const hs = items.map(it => it.vals.some(v => v > 0) ? rowAlto : rowBajo);
-            const H = top + hs.reduce((a, b) => a + b, 0) + axisH;
-            let s = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img">`;
-            let y0 = top;
-            items.forEach((it, r) => {
-                if (hs[r] === rowAlto && it.vals.some(v => v > 0)) s += `<rect x="0" y="${y0}" width="${W}" height="${hs[r]}" fill="${r % 2 ? '#f6f8fb' : '#eef3f8'}"/>`;
-                y0 += hs[r];
-            });
-            for (let v = 0; v <= topV; v += paso) {
-                const x = ml + v / topV * iw;
-                s += `<line x1="${x}" x2="${x}" y1="${top}" y2="${H - axisH}" stroke="#c8c8c8" stroke-width="0.5"/><text x="${x}" y="${H - axisH + fs + 2}" font-size="${fs}" fill="#555" text-anchor="middle">${v}</text>`;
-            }
-            s += `<line x1="${ml}" x2="${ml}" y1="${top}" y2="${H - axisH}" stroke="#999" stroke-width="0.7"/>`;
-            y0 = top;
-            items.forEach((it, r) => {
-                const rh = hs[r], bh = Math.min(rh * 0.84 / n, 9), f2 = Math.max(6, Math.min(9, bh * 1.3)), yb = y0 + (rh - bh * n) / 2;
-                const lf = it.vals.some(v => v > 0) ? fsV : fs;
-                s += `<text x="${ml - 6}" y="${y0 + rh / 2 + lf * 0.35}" font-size="${lf}" fill="#222" text-anchor="end">${escHtml(it.label)}</text>`;
-                it.vals.forEach((v, j) => {
-                    if (!v) return;
-                    const y = yb + j * bh, w = v / topV * iw;
-                    s += `<rect x="${ml}" y="${y}" width="${w}" height="${bh}" fill="${series[j].c}"/><text x="${ml + w + 3}" y="${y + bh / 2 + f2 * 0.35}" font-size="${f2}" font-weight="700" fill="#222">${v}</text>`;
-                });
-                y0 += rh;
-            });
-            return s + '</svg>';
-        }
-        // Total: una barra apilada por joven (Directas | Indirectas | Totales), filas pegadas y números centrados en cada tramo
-        function graficoApiladoSvg(items, series, rowBajo, rowAlto, fs, W = 700) {
-            const mr = 14, top = 4, axisH = fs + 12;
-            const fsR = Math.max(6, Math.min(10, rowAlto * 0.62));
-            const maxLab = Math.max(1, ...items.map(i => i.label.length));
-            const ml = Math.min(W * 0.42, Math.ceil(maxLab * Math.max(fs, fsR) * 0.52) + 14);
-            const sumV = it => it.vals.reduce((a, b) => a + b, 0);
-            const maxV = Math.max(1, ...items.map(sumV));
-            const paso = maxV <= 8 ? 1 : Math.ceil(maxV / 8);
-            const topV = Math.ceil(maxV / paso) * paso;
-            const iw = W - ml - mr;
-            const hs = items.map(it => sumV(it) > 0 ? rowAlto : rowBajo);
-            const H = top + hs.reduce((a, b) => a + b, 0) + axisH;
-            let s = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img">`;
-            for (let v = 0; v <= topV; v += paso) {
-                const x = ml + v / topV * iw;
-                s += `<line x1="${x}" x2="${x}" y1="${top}" y2="${H - axisH}" stroke="#c8c8c8" stroke-width="0.5"/><text x="${x}" y="${H - axisH + fs + 2}" font-size="${fs}" fill="#555" text-anchor="middle">${v}</text>`;
-            }
-            let y0 = top;
-            items.forEach((it, r) => {
-                const rh = hs[r], valued = sumV(it) > 0, lf = valued ? fsR : fs;
-                s += `<text x="${ml - 6}" y="${y0 + rh / 2 + lf * 0.35}" font-size="${lf}" fill="#222" text-anchor="end">${escHtml(it.label)}</text>`;
-                let x = ml;
-                it.vals.forEach((v, j) => {
-                    if (!v) return;
-                    const w = v / topV * iw;
-                    s += `<rect x="${x}" y="${y0 + 0.6}" width="${w}" height="${rh - 1.2}" fill="${series[j].c}"><title>${escHtml(it.label)} — ${series[j].n}: ${v}</title></rect>`;
-                    if (w >= fsR * 0.9) s += `<text x="${x + w / 2}" y="${y0 + rh / 2 + fsR * 0.35}" font-size="${fsR}" fill="#1d2b36" text-anchor="middle">${v}</text>`;
-                    x += w;
-                });
-                y0 += rh;
-            });
-            return s + '</svg>';
-        }
-        function bloqueObservacion(s, fechaTxt, unidad, W = 700, info = '') {
+        function bloqueObservacion(s, fechaTxt, info = '') {
             const titulo = { tot: 'Jóvenes con menores intervenciones', dir: 'Jóvenes con bajas intervenciones directas', ind: 'Jóvenes con bajas intervenciones indirectas' }[s.k];
             const n = s.lista.length;
             const nSC = jovenesVigentes().filter(j => j.sinContacto).length;
@@ -3822,12 +3790,26 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
             const texto = n
                 ? `${n === 1 ? 'Se identificó <b>1</b> joven vigente que' : `Se identificaron <b>${n}</b> jóvenes vigentes que`}, al ${fechaTxt}, ${n === 1 ? 'presenta' : 'presentan'} ${rango} en sus totales${excl}.`
                 : `No se identificaron jóvenes vigentes que, al ${fechaTxt}, presenten ${rango} en sus totales.`;
-            const series = s.k === 'tot' ? [{ n: 'DIRECTAS', c: OBS.dir }, { n: 'INDIRECTAS', c: OBS.indTot }, { n: 'TOTALES', c: OBS.tot }]
-                : s.k === 'dir' ? [{ n: 'DIRECTAS', c: OBS.dir }] : [{ n: 'INDIRECTAS', c: OBS.ind }];
-            const items = s.lista.map(r => ({ label: r.nombre, vals: s.k === 'tot' ? [r.directas, r.indirectas, r.total] : s.k === 'dir' ? [r.directas] : [r.indirectas] }));
-            const fs = Math.max(6, Math.min(9, unidad * 0.85));
-            const ley = `<div class="obs-leg">${series.map(x => `<span><i style="background:${x.c}"></i>${x.n}</span>`).join('')}</div>`;
-            return `<div class="sel-bloque"><div class="obs-titulo">• ${titulo}:</div><div class="obs-texto">${texto}</div><div class="obs-periodo">${info}</div>${n ? ley + (s.k === 'tot' ? graficoApiladoSvg : graficoBarrasSvg)(items, series, unidad, s.hAlto, fs, W) : ''}</div>`;
+            const valor = r => s.k === 'tot' ? r.total : s.k === 'dir' ? r.directas : r.indirectas;
+            const con = s.lista.filter(r => valor(r) > 0), sin = s.lista.filter(r => !valor(r));
+            const verD = s.k !== 'ind', verI = s.k !== 'dir';
+            const mx = Math.max(1, ...con.map(valor));
+            const cols = con.length > 24 ? 3 : con.length > 8 ? 2 : 1;
+            const porCol = Math.ceil(con.length / cols);
+            const fila = r => `<div class="obs-fila" title="${escHtml(r.nombre)}: ${r.directas} directas · ${r.indirectas} indirectas"><span>${escHtml(r.nombre)}</span><div class="obs-barra">${verD ? `<i class="dsh-sd" style="width:${r.directas / mx * 100}%"></i>` : ''}${verI ? `<i class="dsh-si" style="width:${r.indirectas / mx * 100}%"></i>` : ''}</div>${s.k === 'tot' ? `<em class="dsh-nd">${r.directas}</em><em class="dsh-ni">${r.indirectas}</em>` : ''}<b>${valor(r)}</b></div>`;
+            const cab = `<div class="obs-fila obs-cab"><span>Joven</span><span></span>${s.k === 'tot' ? '<em class="dsh-nd">Dir</em><em class="dsh-ni">Ind</em>' : ''}<b>${s.k === 'tot' ? 'Total' : s.k === 'dir' ? 'Dir' : 'Ind'}</b></div>`;
+            const barras = con.length ? `<div class="obs-cols" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">${Array.from({ length: cols }, (_, c) => `<div>${cab}${con.slice(c * porCol, (c + 1) * porCol).map(fila).join('')}</div>`).join('')}</div>` : '';
+            const ceros = sin.length ? `<div class="obs-ceros"><div>Con 0 ${s.k === 'dir' ? 'intervenciones directas' : s.k === 'ind' ? 'intervenciones indirectas' : 'intervenciones'} <b>${sin.length}</b></div>${sin.map(r => `<span>${escHtml(r.nombre)}</span>`).join('')}</div>` : '';
+            const ley = con.length ? `<div class="obs-leg">${verD ? '<span><i class="dsh-sd"></i>Directas</span>' : ''}${verI ? '<span><i class="dsh-si"></i>Indirectas</span>' : ''}</div>` : '';
+            return `<div class="sel-bloque obs-${s.k}"><div class="obs-hd"><div><div class="obs-titulo">${titulo}</div><div class="obs-periodo">${info}</div></div><div class="obs-num"><b>${n}</b><small>${n === 1 ? 'joven' : 'jóvenes'}</small></div></div><div class="obs-cuerpo"><div class="obs-texto">${texto}</div>${barras}${ceros}${ley}</div></div>`;
+        }
+        function dshPct2(a, b) { return b ? Math.round(a / b * 100) + '%' : '0%'; }
+        function ajustarDash() { const w = document.querySelector('#informeContenido .dsh-wrap'); if (!w) return; const disp = w.parentElement.clientWidth; w.style.zoom = disp ? Math.min(1.3, disp / 1123) : 1; }
+        window.addEventListener('resize', ajustarDash);
+        function imprimirDetalle() {
+            document.body.classList.add('imprimir-detalle');
+            window.print();
+            document.body.classList.remove('imprimir-detalle');
         }
         function imprimirSeleccion() {
             document.body.classList.add('solo-seleccion');
@@ -4053,22 +4035,7 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
             const fechaLarga = `${refFecha.slice(8)} de ${MESES[+refFecha.slice(5, 7) - 1]} ${refFecha.slice(0, 4)}`;
             const dObs = obs.intsObs.filter(i => i.parametro === 'directa').length;
             const infoObs = `Período contado: ${formatearFechaMostrar(D.mes + '-01')} al ${formatearFechaMostrar(refFecha)} · ${obs.intsObs.length} intervenciones en total (${dObs} directas · ${obs.intsObs.length - dObs} indirectas)`;
-            // Total a todo el ancho; Directas e Indirectas lado a lado, para que todo quepa en una hoja
-            const sT = selecciones.find(x => x.k === 'tot'), sD = selecciones.find(x => x.k === 'dir'), sI = selecciones.find(x => x.k === 'ind');
-            const par = !!sD && !!sI;
-            selecciones.forEach(s => {
-                const v = s.lista.filter(r => (s.k === 'tot' ? r.total : s.k === 'dir' ? r.directas : r.indirectas) > 0).length;
-                s.nVal = v;
-                s.hAlto = s.k === 'tot' ? (v <= 20 ? 16 : v <= 32 ? 13 : 10) : (v <= 20 ? 11 : 8);
-            });
-            const altoSel = (s, u) => s ? s.nVal * s.hAlto + (s.lista.length - s.nVal) * u + 40 : 0;
-            let unidad = 6.5;
-            for (let u = 14; u >= 6.5; u -= 0.5) {
-                const H = altoSel(sT, u) + (par ? Math.max(altoSel(sD, u), altoSel(sI, u)) : altoSel(sD, u) + altoSel(sI, u));
-                if (H <= 700) { unidad = u; break; }
-            }
-            const bl = k => { const s = selecciones.find(x => x.k === k); return s ? bloqueObservacion(s, fechaLarga, unidad, par && k !== 'tot' ? 350 : 700, infoObs) : ''; };
-            const bloquesObs = bl('tot') + (par ? `<div class="obs-dos">${bl('dir')}${bl('ind')}</div>` : bl('dir') + bl('ind'));
+            const bloquesObs = selecciones.map(x => bloqueObservacion(x, fechaLarga, infoObs)).join('');
 
             // --- detalle ---
             const filasDet = [...D.ints].sort((a, b) => b.fecha.localeCompare(a.fecha) || a.joven.localeCompare(b.joven, 'es')).map(i => `<tr>
@@ -4137,62 +4104,98 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
                 <div class="chart-card"><h4><span>Por tipo de intervención</span>${tot(total)}</h4>${total ? graficoBarrasH(gTipo) + leyDI : sinDatos}</div>
             </div>`;
 
+
+            // ===== Dashboard de una sola hoja (A4 horizontal) =====
+            const esAlf = (a, b) => a.localeCompare(b, 'es');
+            const variacionTxt = !D.prevDentro ? 'Sin comparación: el período anterior cae fuera de ' + nombreMes(D.mes)
+                : prevTotal === 0 ? (total ? '▲ sin datos del período anterior' : '—')
+                : `${dif >= 0 ? '▲' : '▼'} ${Math.abs(dif)} (${(dif / prevTotal * 100).toFixed(0)}%) vs período anterior (${prevTotal})`;
+            const dshDona = (d, i) => { const t = d + i, C = 2 * Math.PI * 40, dl = t ? d / t * C : 0;
+                return `<svg viewBox="0 0 120 120" role="img" aria-label="${d} directas, ${i} indirectas"><defs><pattern id="dshHat" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#fff"/><rect width="3" height="6" fill="#ff8a00"/></pattern></defs><circle cx="60" cy="60" r="40" fill="none" stroke="${t ? 'url(#dshHat)' : '#d9dfea'}" stroke-width="24"/>${t ? `<circle cx="60" cy="60" r="40" fill="none" stroke="#0a4dff" stroke-width="24" stroke-dasharray="${dl} ${C - dl}" transform="rotate(-90 60 60)"/>` : ''}<text x="60" y="58" text-anchor="middle" font-size="22" font-weight="800" fill="#14213d">${t}</text><text x="60" y="72" text-anchor="middle" font-size="8" fill="#4a5670">total</text></svg>`; };
+            const dshCols = (arr, acum) => { const n = arr.length; if (!n) return '<div class="dsh-vacio">Sin datos en el período</div>';
+                const mx = Math.max(1, ...arr.map(x => x.d + x.i));
+                const cols = arr.map((x, k) => { const t = x.d + x.i, ver = n <= 16 || k % 5 === 4 || k === n - 1;
+                    const body = acum ? `<i class="dsh-st" style="height:${t / mx * 82}%"></i>` : `<i class="dsh-si" style="height:${x.i / mx * 82}%"></i><i class="dsh-sd" style="height:${x.d / mx * 82}%"></i>`;
+                    return `<div title="${escHtml(x.label)}: ${t}"><em>${ver ? t : ''}</em>${body}</div>`; }).join('');
+                const labs = arr.map((x, k) => `<span>${n <= 16 || k % 2 === 0 ? escHtml(x.label) + (x.sub && n <= 14 ? '<br>' + escHtml(x.sub) : '') : ''}</span>`).join('');
+                return `<div class="dsh-cl">${cols}</div><div class="dsh-lab">${labs}</div>`; };
+            const dshHb = (rows, mx, rowH, cw) => rows.map(r => `<div class="dsh-hb" style="height:${rowH}px;grid-template-columns:${cw || '38%'} 1fr 26px;font-size:${Math.max(8, Math.min(11, rowH - 4))}px"><span title="${r.label}">${r.label}</span><div class="dsh-bar"><i class="dsh-sd" style="width:${r.d / mx * 100}%"></i><i class="dsh-si" style="width:${r.i / mx * 100}%"></i></div><b>${r.val}</b></div>`).join('');
+            const resMapa = new Map(resMes.map(r => [r.nombre, r]));
+            // Por tipo: total del mes, ordenado de mayor a menor y separado en directas e indirectas
+            const grupoT = dd => tiposMes.filter(([t]) => (D.parametroDe(t) === 'directa') === dd).sort((a, b) => b[1] - a[1] || esAlf(a[0], b[0]));
+            const gruposT = [{ nom: 'Directas', cls: 'dir', filas: grupoT(true) }, { nom: 'Indirectas', cls: 'ind', filas: grupoT(false) }];
+            const altoT = Math.max(12, Math.min(30, Math.floor(184 / Math.max(1, ...gruposT.map(g => g.filas.length)))));
+            const mxT = Math.max(1, ...tiposMes.map(([, c]) => c));
+            const bTipo = mesTotal ? `<div class="dsh-tg">${gruposT.map(g => { const sub = g.filas.reduce((a, [, c]) => a + c, 0);
+                return `<div class="dsh-tgr dsh-tgr-${g.cls}"><div class="dsh-tgh"><span>${g.nom}</span><b>${sub}</b><small>${dshPct2(sub, mesTotal)} del mes</small></div>${g.filas.map(([t, c]) => `<div class="dsh-ti" style="height:${altoT}px;font-size:${Math.max(8, Math.min(11, altoT - 4))}px"><span title="${escHtml(t)}">${escHtml(t)}</span><div class="dsh-tb"><i style="width:${c / mxT * 100}%"></i></div><b>${c}</b><small>${dshPct2(c, mesTotal)}</small></div>`).join('') || '<div class="dsh-vacio">Sin intervenciones</div>'}</div>`; }).join('')}</div>` : '<div class="dsh-vacio">Sin intervenciones en el mes</div>';
+            // Por joven: dos gráficos con el mismo diseño (total del mes y solo el período elegido)
+            const nombresJov = [...new Set([...D.porJoven.map(j => j.nombre), ...D.intsMes.map(i => i.joven)])];
+            const contarJov = lista => nombresJov.map(n => {
+                const propias = lista.filter(i => i.joven === n);
+                const d = propias.filter(i => i.parametro === 'directa').length;
+                return { nombre: n, total: propias.length, directas: d, indirectas: propias.length - d };
+            }).sort((a, b) => b.total - a.total || esAlf(a.nombre, b.nombre));
+            const colsJ = nombresJov.length <= 18 ? 1 : nombresJov.length <= 32 ? 2 : 3;
+            const perJ = Math.ceil(nombresJov.length / colsJ);
+            const hJov = Math.max(11, Math.min(16, Math.floor(260 / Math.max(1, perJ))));
+            const graficoJov = (lista, conMeta) => {
+                if (!lista.length) return '<div class="dsh-vacio">Sin jóvenes</div>';
+                const mx = Math.max(1, ...lista.map(j => j.total));
+                const fila = j => { const r = conMeta && resMapa.get(j.nombre); const m = r && r.tipo === 'incumple' ? ' ⛔' : r && r.tipo === 'riesgo' ? ' ⚠' : '';
+                    return `<div class="dsh-jr dsh-jb" style="height:${hJov}px;font-size:${Math.max(8, Math.min(11, hJov - 4))}px"><span title="${escHtml(j.nombre)}">${escHtml(j.nombre)}${m}</span><div class="dsh-bar"><i class="dsh-sd" style="width:${j.directas / mx * 100}%"></i><i class="dsh-si" style="width:${j.indirectas / mx * 100}%"></i></div><em class="dsh-nd">${j.directas}</em><em class="dsh-ni">${j.indirectas}</em><b>${j.total}</b></div>`; };
+                return `<div class="dsh-jcols" style="grid-template-columns:repeat(${colsJ},1fr)">${Array.from({ length: colsJ }, (_, c) => `<div class="dsh-jc"><div class="dsh-jh dsh-jb"><span>Joven</span><span></span><span class="dsh-nd">Dir</span><span class="dsh-ni">Ind</span><span>Total</span></div>${lista.slice(c * perJ, (c + 1) * perJ).map(fila).join('')}</div>`).join('')}</div>`;
+            };
+            const bJovMes = graficoJov(contarJov(D.intsMes), true);
+            const bJovPer = graficoJov(contarJov(D.ints), false);
+            const nomMesCorto = MESES[+D.mes.slice(5) - 1].toLowerCase();
+            // Jóvenes sin intervenciones en el mes
+            const baseMes = resMes.filter(r => r.tipo !== 'egreso');
+            const sinMesN = baseMes.filter(r => r.total === 0).map(r => r.nombre).sort(esAlf);
+            const conMesN = baseMes.length - sinMesN.length;
+            const colsS = sinMesN.length <= 12 ? 1 : 2;
+            let hS = 13, capS = Math.floor(230 / hS) * colsS, colsS2 = colsS;
+            if (sinMesN.length > capS) { colsS2 = 3; hS = 11; capS = Math.floor(230 / hS) * 3; }
+            const verS = sinMesN.slice(0, capS), masS = sinMesN.length - verS.length;
+            const bSin = baseMes.length ? `<div class="dsh-bar dsh-bar-g"><i class="dsh-sd" style="width:${conMesN / baseMes.length * 100}%"></i><i class="dsh-sx" style="width:${sinMesN.length / baseMes.length * 100}%"></i></div>
+                <div class="dsh-sinres"><b>${sinMesN.length}</b> de ${baseMes.length} jóvenes (${dshPct2(sinMesN.length, baseMes.length)}) sin intervenciones</div>
+                ${sinMesN.length ? `<div class="dsh-multi dsh-sin" style="column-count:${colsS2};font-size:${hS - 3}px">${verS.map(n => `<div style="height:${hS}px">${escHtml(n)}${getFlex(D.mes, n) ? ' <small>(flex.)</small>' : ''}</div>`).join('')}${masS ? `<div><b>+ ${masS} más</b></div>` : ''}</div>` : '<div class="dsh-vacio">Todos los jóvenes tienen intervenciones ✓</div>'}` : '<div class="dsh-vacio">Sin jóvenes</div>';
+            const enMes = D.desde.slice(0, 7) === D.mes && D.hasta.slice(0, 7) === D.mes;
+            const mxPM = Math.max(1, total, mesTotal);
+            const rangoCorto = D.desde === D.hasta ? formatearFechaMostrar(D.desde).slice(0, 5) : formatearFechaMostrar(D.desde).slice(0, 5) + ' al ' + formatearFechaMostrar(D.hasta).slice(0, 5);
+            const filaPM = (tit, t, d, i) => `<div class="dsh-pm" title="${d} directas · ${i} indirectas"><span>${tit}</span><div class="dsh-pmt"><i class="dsh-sd" style="width:${d / mxPM * 100}%"></i><i class="dsh-si" style="width:${i / mxPM * 100}%"></i></div><b>${t}</b></div>`;
+            const bPM = `<div class="dsh-t dsh-pmx"><div class="dsh-pmb"><span class="dsh-pmh">Período vs total del mes</span>${filaPM(rangoCorto, total, dir, ind)}${filaPM(MESES[+D.mes.slice(5) - 1], mesTotal, mesDir, mesTotal - mesDir)}</div>${enMes && mesTotal ? `<div class="dsh-pmc"><b>${dshPct2(total, mesTotal)}</b><span>del mes</span></div>` : ''}</div>`;
+            const dashHtml = `<div class="dsh-wrap"><div class="dsh">
+                <div class="dsh-hd"><div><h2>Informe de intervenciones</h2><small>${escHtml(document.getElementById('programTitle').textContent)}</small></div>
+                    <div style="text-align:right"><b>${D.desde === D.hasta ? formatearFechaMostrar(D.desde) : formatearFechaMostrar(D.desde) + ' al ' + formatearFechaMostrar(D.hasta)}</b><br><small>${D.nDias} ${D.nDias === 1 ? 'día' : 'días'} · generado el ${formatearFechaMostrar(getFechaLocal())}</small></div></div>
+                <div class="dsh-row dsh-r1">
+                    <div class="dsh-t dsh-k"><span>Total de intervenciones</span><b>${total}</b><small>${variacionTxt}</small></div>
+                    <div class="dsh-t dsh-k dsh-kd"><span>Directas</span><b>${dir}</b><small>${pct(dir, total)} del total</small></div>
+                    <div class="dsh-t dsh-k dsh-ki"><span>Indirectas</span><b>${ind}</b><small>${pct(ind, total)} del total</small></div>
+                    <div class="dsh-t dsh-k dsh-kg"><span>Jóvenes atendidos</span><b>${atendidos} de ${D.vigentesN}</b><small>${D.sinContacto.length} ingresos sin contacto</small></div>
+                    ${bPM}</div>
+                <div class="dsh-row dsh-r2">
+                    <div class="dsh-t"><h4>Directas vs indirectas</h4>${dshDona(dir, ind)}<div class="dsh-lg"><span><i class="dsh-sd"></i>Dir. ${pct(dir, total)}</span><span><i class="dsh-si"></i>Ind. ${pct(ind, total)}</span></div></div>
+                    <div class="dsh-t"><h4><span>${tituloDias}</span><span>Total: ${sumTot(gDias)}</span></h4>${dshCols(gDias, false)}<div class="dsh-lg"><span><i class="dsh-sd"></i>Directas</span><span><i class="dsh-si"></i>Indirectas</span></div></div>
+                    <div class="dsh-t"><h4><span>Tendencia de ${nombreMes(D.mes)} (acumulado)</span><span>${gMesDia.length ? gMesDia[gMesDia.length - 1].d + gMesDia[gMesDia.length - 1].i : 0}</span></h4>${dshCols(gMesDia, true)}<div class="dsh-lg"><span><i class="dsh-st"></i>Total acumulado al día</span></div></div></div>
+                <div class="dsh-row dsh-r3">
+                    <div class="dsh-t"><h4><span>Por tipo de intervención · total ${nomMesCorto}</span><span class="dsh-chip">${mesTotal} en el mes</span></h4>${bTipo}</div>
+                    <div class="dsh-t"><h4><span>Sin intervenciones en ${nombreMes(D.mes)}</span></h4>${bSin}</div></div>
+                <div class="dsh-ft"><span>Directas: barra sólida · Indirectas: barra rayada · Se lee igual en blanco y negro</span><span>Página 1 de 2</span></div>
+            </div>
+            <div class="dsh">
+                <div class="dsh-hd"><div><h2>Intervenciones por joven</h2><small>${escHtml(document.getElementById('programTitle').textContent)}</small></div>
+                    <div style="text-align:right"><b>${D.desde === D.hasta ? formatearFechaMostrar(D.desde) : formatearFechaMostrar(D.desde) + ' al ' + formatearFechaMostrar(D.hasta)}</b><br><small>generado el ${formatearFechaMostrar(getFechaLocal())}</small></div></div>
+                <div class="dsh-t"><h4><span>Total general mes ${nomMesCorto}</span><span>Total: ${mesTotal} · Meta del mes: ${META_MENSUAL}</span></h4>${bJovMes}<div class="dsh-lg"><span><i class="dsh-sd"></i>Directas</span><span><i class="dsh-si"></i>Indirectas</span><span>⚠ en riesgo</span><span>⛔ incumple meta</span></div></div>
+                <div class="dsh-t"><h4><span>Total período seleccionado · ${rangoCorto}</span><span>Total: ${total}</span></h4>${bJovPer}<div class="dsh-lg"><span><i class="dsh-sd"></i>Directas</span><span><i class="dsh-si"></i>Indirectas</span></div></div>
+                <div class="dsh-ft" style="margin-top:auto"><span>Directas: barra sólida · Indirectas: barra rayada · Se lee igual en blanco y negro</span><span>Página 2 de 2</span></div>
+            </div></div>`;
+
             const vacio = '<div class="inf-note">No hay intervenciones registradas en este período.</div>';
             document.getElementById('informeContenido').innerHTML = `
-                <div class="inf-head">
-                    <div class="inf-eyebrow">Informe de intervenciones</div>
-                    <h2>${D.desde === D.hasta ? formatearFechaMostrar(D.desde) : formatearFechaMostrar(D.desde) + ' &rarr; ' + formatearFechaMostrar(D.hasta)}</h2>
-                    <div class="inf-meta">
-                        <span>${escHtml(document.getElementById('programTitle').textContent)}</span>
-                        <span>${D.nDias} ${D.nDias === 1 ? 'día' : 'días'}</span>
-                        <span>Generado el ${formatearFechaMostrar(getFechaLocal())}</span>
-                    </div>
-                </div>
-
-                <h3 class="hist-sub"><span class="sec-n">1</span>Resumen del período</h3>
-                <div class="rs-panel">
-                    <div class="rs-main">
-                        <div class="rs-total"><b>${total}</b><span>Total de intervenciones</span></div>
-                        <div class="rs-var">${variacion}</div>
-                    </div>
-                    <div class="rs-grid">
-                        <div class="rs-item d"><span>Directas</span><b>${dir}</b><small>${pct(dir, total)}</small></div>
-                        <div class="rs-item i"><span>Indirectas</span><b>${ind}</b><small>${pct(ind, total)}</small></div>
-                        <div class="rs-item ok"><span>Listas</span><b>${listas}</b></div>
-                        <div class="rs-item pen"><span>Pendientes</span><b>${total - listas}</b></div>
-                    </div>
-                    <div class="rs-jov">
-                        <span>👥 Jóvenes vigentes: <b>${D.vigentesN}</b></span>
-                        <span>✅ Atendidos: <b>${atendidos}</b> de ${D.vigentesN}</span>
-                        <span>📵 Ingresos sin contacto: <b>${D.sinContacto.length}</b></span>
-                    </div>
-                </div>
-
-                <h3 class="hist-sub"><span class="sec-n">2</span>Gráficos</h3>
-                ${bloqueGraficos}
-
-                <h3 class="hist-sub"><span class="sec-n">3</span>Detalle por joven</h3>
-                ${total ? `<div class="table-container"><table class="jv-tabla">
-                    <thead><tr><th>Joven</th><th>Total</th><th>Directas</th><th>Indirectas</th><th>Detalle por tipo <small>(verde directa · amarillo indirecta)</small></th><th>Registros</th></tr></thead>
-                    <tbody>${filasJov}</tbody></table></div>` : vacio}
-                ${sinAct.length ? `<details class="sin-act"><summary>😴 Sin intervenciones en todo ${nombreMes(D.mes)} (${sinAct.length}) — ver nombres</summary><div class="sin-grid">${sinAct.map(n => `<span>${n}</span>`).join('')}</div></details>` : `<div class="inf-note">✅ Todos los jóvenes vigentes tienen al menos una intervención en ${nombreMes(D.mes)}.</div>`}
-                ${D.sinContacto.length ? `<details class="sin-act"><summary>📵 Ingresos sin contacto (${D.sinContacto.length}) — ver nombres</summary><div class="sin-grid">${D.sinContacto.map(n => `<span>${escHtml(n)}</span>`).join('')}</div></details>` : ''}
-
-                <h3 class="hist-sub"><span class="sec-n">4</span>Acumulado de ${nombreMes(D.mes)}</h3>
-                ${panelStats(mesTotal, 'Total del mes', [
-                    { c: 'd', l: 'Directas', n: mesDir, s: pct(mesDir, mesTotal) },
-                    { c: 'i', l: 'Indirectas', n: mesTotal - mesDir, s: pct(mesTotal - mesDir, mesTotal) },
-                    { c: mesInc ? 'mal' : 'pen', l: 'Incumplimientos', n: mesInc },
-                    { c: 'riesgo', l: 'En riesgo', n: mesRiesgo },
-                    { c: 'flex', l: 'Flexibilizados', n: mesFlex }
-                ])}
-                <div class="chart-grid">
-                    <div class="chart-card"><h4><span>Por joven — ${nombreMes(D.mes)}</span>${tot(mesTotal)}</h4>${gMesJoven.length ? graficoBarrasH(gMesJoven, META_MENSUAL) + leyMeta : '<div class="inf-note">Sin jóvenes</div>'}</div>
-                    <div class="chart-card"><h4><span>Por tipo — ${nombreMes(D.mes)}</span>${tot(mesTotal)}</h4>${mesTotal ? graficoBarrasH(gTipoMes) + leyDI : sinDatos}</div>
-                </div>
+                ${dashHtml}
 
                 <div id="seccionSeleccion" class="${hayRango ? 'sel-pagina' : ''}">
-                    <h3 class="hist-sub ${hayRango ? '' : 'no-print'}"><span class="sec-n">5</span>Observaciones · ${nombreMes(D.mes)}</h3>
+                    <h3 class="hist-sub obs-banner ${hayRango ? '' : 'no-print'}"><span class="sec-n">1</span>Observaciones · ${nombreMes(D.mes)}</h3>
                     <div class="tablero no-print">
                         <div class="tablero-titulo">Tablero de rangos <small>· cada fila genera su propio gráfico; déjala vacía para no usarla</small></div>
                         <div class="tablero-grid">
@@ -4211,6 +4214,7 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
                     ${hayRango ? bloquesObs : ''}
                 </div>
 `;
+            ajustarDash();
         }
 
         // Directas por mes elegido: todos los jóvenes atendidos (vigentes, egresados del mes e ingresos sin contacto), incluso con 0
@@ -5280,6 +5284,8 @@ html.ap-dark .aiq-exp button{ background:#262a4d; border-color:#3a3a3c; color:#a
 .aiq-foot button:hover{ background:#5563d8; }
 @media (max-width:520px){ .aiq-panel{ right:8px; left:8px; width:auto; bottom:84px; } .aiq-fab{ right:14px; bottom:14px; } }
 @media print{ .aiq-fab, .aiq-panel{ display:none !important; } }
+.aiq-mias{ padding:8px 12px 0; }
+.aiq-mias button{ width:100%; border:none; border-radius:10px; padding:9px; cursor:pointer; font-weight:700; color:#fff; background:linear-gradient(90deg,#0a3cff,#7b2cff); }
 html.ap-dark .aiq-panel{ background:#1c1c1e; color:#f5f5f7; }
 html.ap-dark .aiq-body{ background:#111114; }
 html.ap-dark .aiq-b{ background:#232326; border-color:#3a3a3c; color:#f5f5f7; }
@@ -5289,6 +5295,114 @@ html.ap-dark .aiq td{ border-top-color:#3a3a3c; color:#f5f5f7 !important; }
 html.ap-dark .aiq-kpi{ background:#262a4d; color:#aab2ff; } html.ap-dark .aiq-kpi.g{ background:#1d3326; color:#6fdc8c; } html.ap-dark .aiq-kpi.r{ background:#3d1d22; color:#ff8a94; } html.ap-dark .aiq-kpi.y{ background:#3d3418; color:#ffd666; }
 html.ap-dark .aiq-chip{ background:#232326; border-color:#3a3a3c; color:#aab2ff; } html.ap-dark .aiq-chip:hover{ background:#2c2c2e; }
 html.ap-dark .aiq-foot{ background:#1c1c1e; border-top-color:#3a3a3c; }
+/* ===== Dashboard de una hoja del informe por fecha (A4 horizontal) ===== */
+#modalInforme .modal-box{ max-width:min(96vw,1440px); }
+#modalInforme .dsh-wrap{ page:dsh; }
+#modalInforme .dsh{ width:1123px; height:794px; background:#e6ecff; color:#14213d; padding:18px 22px; display:flex; flex-direction:column; gap:10px; font-size:12px; line-height:1.35; overflow:hidden; border-radius:10px; box-shadow:0 2px 14px #0a3cff33; font-family:inherit; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+.dsh *{ box-sizing:border-box; }
+.dsh-hd{ background:linear-gradient(90deg,#0a3cff,#7b2cff); color:#fff; border-radius:8px; padding:9px 16px; display:flex; justify-content:space-between; align-items:center; }
+.dsh-hd h2{ margin:0; font-size:19px; letter-spacing:-.01em; color:#fff; } .dsh-hd small{ opacity:.8; font-size:11px; }
+.dsh-row{ display:grid; gap:10px; } .dsh-r1{ grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,2.3fr); } .dsh-r2{ grid-template-columns:3fr 5fr 4fr; } .dsh-r3{ grid-template-columns:3fr 1fr; flex:1; min-height:0; }
+.dsh-t{ background:#fff; border:1px solid #d3dbf0; border-radius:8px; padding:9px 12px; min-height:0; overflow:hidden; box-shadow:0 1px 3px #0a3cff22; display:flex; flex-direction:column; }
+.dsh-t h4{ margin:0 0 6px; font-size:11px; color:#4a5670; font-weight:700; text-transform:none; letter-spacing:0; display:flex; justify-content:space-between; gap:8px; }
+.dsh-t.dsh-k{ border:0; border-radius:16px; padding:12px 14px; color:#fff; background:linear-gradient(135deg,#5b21d6,#8b3dff); box-shadow:0 6px 14px #5b21d63d; }
+.dsh-t.dsh-kd{ background:linear-gradient(135deg,#0636c9,#1f6bff); box-shadow:0 6px 14px #0a4dff3d; } .dsh-t.dsh-ki{ background:linear-gradient(135deg,#b84a00,#e66f00); box-shadow:0 6px 14px #c96a003d; } .dsh-t.dsh-kg{ background:linear-gradient(135deg,#00684a,#008f63); box-shadow:0 6px 14px #00805a3d; }
+.dsh-k b{ font-size:32px; white-space:nowrap; line-height:1.2; letter-spacing:-.03em; display:block; } .dsh-k span{ font-size:11px; font-weight:700; } .dsh-k small{ font-size:10px; opacity:.92; line-height:1.25; }
+.dsh-r2 .dsh-t, .dsh-r3 .dsh-t{ border:0; border-radius:16px; box-shadow:0 4px 14px #0a3cff1f; }
+.dsh-sd{ background:#0a4dff; } .dsh-si{ background:repeating-linear-gradient(45deg,#ff8a00 0 3px,#fff 3px 6px); outline:1px solid #c96a00; outline-offset:-1px; }
+.dsh-st{ background:#7b2cff; } .dsh-sx{ background:repeating-linear-gradient(135deg,#ff2d55 0 2px,#fff 2px 5px); outline:1px solid #b3001f; outline-offset:-1px; }
+.dsh-cl{ display:flex; align-items:flex-end; gap:5px; height:128px; border-bottom:1px solid #9aa5bb; }
+.dsh-cl div{ flex:1; min-width:0; display:flex; flex-direction:column; justify-content:flex-end; align-items:stretch; font-size:10px; text-align:center; color:#4a5670; height:100%; }
+.dsh-cl i{ display:block; width:100%; } .dsh-cl em{ font-style:normal; font-weight:700; color:#14213d; font-size:9px; min-height:11px; }
+.dsh-lab{ display:flex; font-size:9px; color:#4a5670; margin-top:3px; gap:5px; line-height:1.15; } .dsh-lab span{ flex:1; text-align:center; min-width:0; }
+.dsh-r2 svg{ width:100%; height:124px; }
+.dsh-hb{ display:grid; grid-template-columns:38% 1fr 26px; gap:6px; align-items:center; break-inside:avoid; }
+.dsh-hb span{ overflow:hidden; white-space:nowrap; text-overflow:ellipsis; } .dsh-hb b{ text-align:right; }
+.dsh-bar{ height:62%; max-height:13px; border-radius:2px; background:#e4e8f0; display:flex; overflow:hidden; min-width:0; } .dsh-bar i{ display:block; height:100%; }
+.dsh-bar-g{ height:14px; max-height:none; margin-bottom:5px; }
+.dsh-multi{ column-gap:16px; flex:1; min-height:0; overflow:hidden; } .dsh-sin div{ break-inside:avoid; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:#14213d; }
+.dsh-sinres{ font-size:11px; margin-bottom:5px; } .dsh-sinres b{ color:#d6003a; font-size:15px; }
+.dsh-lg{ display:flex; flex-wrap:wrap; gap:4px 12px; font-size:10px; margin-top:4px; color:#4a5670; } .dsh-lg i{ display:inline-block; width:14px; height:9px; margin-right:4px; vertical-align:-1px; }
+.dsh-vacio{ color:#4a5670; font-size:11px; padding:10px 0; }
+.dsh-ft{ font-size:10px; color:#4a5670; display:flex; justify-content:space-between; }
+.dsh-sep{ margin:26px 0 0; font-weight:700; font-size:.95em; color:var(--i-muted); }
+.dsh-stack{ display:flex; flex-direction:column; gap:10px; min-height:0; } .dsh-stack > .dsh-t:last-child{ flex:1; min-height:0; }
+.dsh-t.dsh-pmx{ flex-direction:row; gap:12px; align-items:stretch; border:0; border-radius:16px; padding:10px 10px 10px 14px; color:#fff; background:linear-gradient(135deg,#0f1b3d,#2b1a66); box-shadow:0 6px 18px #2b1a6655; }
+.dsh-pmb{ flex:1; min-width:0; display:flex; flex-direction:column; justify-content:space-between; gap:6px; } .dsh-pmh{ font-size:12px; font-weight:700; }
+.dsh-pm{ display:grid; grid-template-columns:70px 1fr 38px; gap:7px; align-items:center; font-size:10px; font-weight:600; } .dsh-pm span{ white-space:nowrap; } .dsh-pm b{ font-size:20px; line-height:1.1; text-align:right; }
+.dsh-pmt{ display:flex; height:13px; border-radius:7px; overflow:hidden; background:#ffffff2e; } .dsh-pmt i{ display:block; height:100%; }
+.dsh-pmc{ display:flex; flex-direction:column; justify-content:center; align-items:center; min-width:74px; padding:0 8px; border-radius:12px; background:#fff; color:#2b1a66; } .dsh-pmc b{ font-size:25px; line-height:1.1; } .dsh-pmc span{ font-size:10px; font-weight:700; }
+.dsh-chip{ background:#ede7ff; color:#4c1db5; border-radius:20px; padding:2px 10px; font-weight:800; }
+.dsh-tg{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; flex:1; min-height:0; }
+.dsh-tgr{ --c:#0a4dff; min-width:0; border-radius:12px; padding:8px 10px; background:#eef3ff; } .dsh-tgr-ind{ --c:#e66f00; background:#fff3e6; }
+.dsh-tgh{ display:flex; align-items:baseline; gap:8px; padding-bottom:5px; margin-bottom:4px; border-bottom:2px solid var(--c); color:var(--c); } .dsh-tgh span{ font-size:13px; font-weight:800; } .dsh-tgh b{ font-size:20px; line-height:1; margin-left:auto; } .dsh-tgh small{ font-size:10px; font-weight:700; }
+.dsh-ti{ display:grid; grid-template-columns:52% minmax(0,1fr) 28px 30px; gap:7px; align-items:center; } .dsh-ti span{ overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-weight:600; } .dsh-ti b{ text-align:right; font-size:1.2em; } .dsh-ti small{ text-align:right; color:#4a5670; font-size:.9em; }
+.dsh-tb{ height:55%; max-height:13px; border-radius:7px; overflow:hidden; background:#fff; } .dsh-tb i{ display:block; height:100%; border-radius:7px; background:var(--c); }
+.dsh-jcols{ display:grid; gap:18px; flex:1; min-height:0; overflow:hidden; } .dsh-jc{ min-width:0; }
+.dsh-jr, .dsh-jh{ display:grid; grid-template-columns:1fr 24px 24px 30px; gap:6px; align-items:center; } .dsh-jr.dsh-jb, .dsh-jh.dsh-jb{ grid-template-columns:40% 1fr 24px 24px 30px; }
+.dsh-jr span{ overflow:hidden; white-space:nowrap; text-overflow:ellipsis; } .dsh-jr em{ font-style:normal; font-weight:700; text-align:right; } .dsh-jr b{ text-align:right; }
+.dsh-jh{ height:14px; font-size:9px; font-weight:700; color:#4a5670; border-bottom:1px solid #9aa5bb; margin-bottom:2px; } .dsh-jh span:not(:first-child){ text-align:right; }
+.dsh-nd{ color:#0a4dff; } .dsh-ni{ color:#c96a00; } .dsh-jr .dsh-bar{ height:60%; max-height:11px; }
+#modalInforme .dsh + .dsh{ margin-top:16px; }
+@page dsh{ size:A4 landscape; margin:5mm; }
+@media print{
+  #modalInforme .dsh-wrap{ zoom:.94 !important; break-after:avoid; page-break-after:avoid; }
+  #modalInforme .dsh{ box-shadow:none; border-radius:0; }
+  html, body, #modalInforme, #modalInforme .modal-box, #modalInforme .modal-body, #informeContenido{ margin:0 !important; padding:0 !important; min-height:0 !important; height:auto !important; border:0 !important; }
+  body::after, body::before, #modalInforme::after{ display:none !important; }
+  #modalInforme .dsh + .dsh{ break-before:page; page-break-before:always; margin-top:0; }
+  body:not(.imprimir-detalle):not(.solo-seleccion) #informeContenido > *:not(.dsh-wrap):not(#seccionSeleccion.sel-pagina){ display:none !important; }
+  body.imprimir-detalle #informeContenido .dsh-wrap{ break-after:page; page-break-after:always; }
+}
+/* ===== Observaciones: mismo diseño que el tablero del informe ===== */
+#modalInforme #seccionSeleccion .obs-banner{ display:flex; align-items:center; gap:10px; margin:22px 0 12px; padding:13px 18px; border:0; border-radius:16px; background:linear-gradient(90deg,#0a3cff,#7b2cff); color:#fff !important; font-size:18px; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+#modalInforme #seccionSeleccion .obs-banner .sec-n{ background:#fff; color:#4c1db5; }
+#modalInforme .sel-bloque{ margin:0 0 14px; border-radius:16px; overflow:hidden; background:#fff; color:#14213d; box-shadow:0 4px 16px #0a3cff26; -webkit-print-color-adjust:exact; print-color-adjust:exact; break-inside:avoid; }
+.sel-bloque *{ box-sizing:border-box; }
+.sel-bloque .obs-hd{ display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 12px 10px 16px; color:#fff; background:linear-gradient(135deg,#0f1b3d,#2b1a66); }
+.sel-bloque.obs-dir .obs-hd{ background:linear-gradient(135deg,#0636c9,#1f6bff); } .sel-bloque.obs-ind .obs-hd{ background:linear-gradient(135deg,#b84a00,#e66f00); }
+.sel-bloque .obs-titulo{ margin:0; font-size:14px; font-weight:800; color:#fff !important; }
+.sel-bloque .obs-periodo{ margin:2px 0 0; font-size:10px; color:#fff !important; opacity:.85; }
+.obs-num{ display:flex; flex-direction:column; align-items:center; min-width:66px; padding:3px 10px; border-radius:12px; background:#fff; color:#2b1a66; } .obs-num b{ font-size:24px; line-height:1.1; } .obs-num small{ font-size:9.5px; font-weight:700; }
+.obs-cuerpo{ padding:10px 16px 10px; }
+.sel-bloque .obs-texto{ margin:0 0 8px; font-size:12px; color:#14213d !important; }
+.obs-cols{ display:grid; gap:0 20px; align-items:start; }
+.obs-fila{ display:grid; grid-template-columns:44% minmax(0,1fr) 24px; gap:6px; align-items:center; height:18px; font-size:11px; color:#14213d; }
+.obs-tot .obs-fila{ grid-template-columns:40% minmax(0,1fr) 20px 20px 28px; }
+.obs-fila span{ overflow:hidden; white-space:nowrap; text-overflow:ellipsis; } .obs-fila em, .obs-fila b{ font-style:normal; font-weight:700; text-align:right; }
+.obs-cab{ font-size:9px; font-weight:700; color:#4a5670; border-bottom:1px solid #d3dbf0; margin-bottom:2px; }
+.obs-barra{ display:flex; height:10px; border-radius:5px; overflow:hidden; background:#e4e8f4; } .obs-barra i{ display:block; height:100%; }
+.obs-ceros{ display:flex; flex-wrap:wrap; gap:4px; margin-top:8px; } .obs-ceros div{ width:100%; font-size:10.5px; font-weight:700; color:#4a5670; } .obs-ceros div b{ color:#d6003a; font-size:12px; }
+.obs-ceros span{ padding:2px 9px; border-radius:20px; font-size:10.5px; color:#8c0026; background:#ffe8ee; }
+.sel-bloque .obs-leg{ justify-content:flex-start; margin:8px 0 0; font-size:10px; color:#4a5670 !important; } .sel-bloque .obs-leg i{ width:14px; height:9px; border-radius:2px; vertical-align:-1px; }
+@media (max-width:700px){ .sel-bloque .obs-cols{ grid-template-columns:1fr !important; } }
+@media print{ #modalInforme #seccionSeleccion{ zoom:.86; } #modalInforme #seccionSeleccion .obs-banner{ margin-top:0; } #modalInforme .sel-bloque{ margin-bottom:9px; box-shadow:none; border:1px solid #d3dbf0; } .obs-fila{ height:16px; } }
+/* Tarjetas del día (Estadísticas Generales), mismo diseño que las de arriba */
+.hoy-bloque{ margin-top:8px; }
+button.hoy-btn{ border:0; margin:0; width:100%; font-family:inherit; font-size:inherit; text-align:left; cursor:pointer; align-items:center !important; }
+button.hoy-btn[aria-expanded="true"]{ box-shadow:inset 0 0 0 2px currentColor; }
+.hoy-det{ margin-top:8px; padding:8px 12px; border-radius:14px; background:rgba(0,0,0,.03); font-size:.85em; max-height:220px; overflow-y:auto; }
+.hoy-tit{ font-weight:600; margin-bottom:2px; }
+.hoy-fila{ display:grid; grid-template-columns:minmax(90px,35%) 1fr; gap:8px; padding:5px 0; border-top:1px solid rgba(128,128,128,.18); }
+.hoy-fila small{ display:block; opacity:.65; }
+/* Pantalla: tamaños del informe (la impresión A4 no cambia) */
+@media screen{
+  #modalInforme .dsh{ height:auto; min-height:794px; }
+  #modalInforme .dsh-r2 .dsh-t{ padding:10px 13px; }
+  #modalInforme .dsh-r2 .dsh-t h4{ font-size:12px; margin-bottom:8px; }
+  #modalInforme .dsh-cl{ height:165px; gap:5px; }
+  #modalInforme .dsh-cl div{ font-size:10.5px; }
+  #modalInforme .dsh-cl em{ font-size:10px; min-height:12px; }
+  #modalInforme .dsh-lab{ font-size:10px; }
+  #modalInforme .dsh-r2 svg{ height:165px; }
+  /* Por joven / Por tipo: filas más grandes y parejas */
+  #modalInforme .dsh-r3{ flex:1 0 auto; }
+  #modalInforme .dsh-jcols, #modalInforme .dsh-multi{ flex:none; overflow:visible; }
+  #modalInforme .dsh-jr{ height:19px !important; font-size:11.5px !important; }
+  #modalInforme .dsh-jh{ height:18px; font-size:10.5px; }
+  #modalInforme .dsh-jr .dsh-bar{ max-height:12px; }
+  #modalInforme .dsh-hb{ height:19px !important; font-size:11.5px !important; }
+}
 </style>
 
 <script>
@@ -5691,11 +5805,56 @@ html.ap-dark .aiq-foot{ background:#1c1c1e; border-top-color:#3a3a3c; }
         return h + chips(['historial completo de ' + nombre, '¿cumple la meta ' + nombre + '?', 'intervenciones de ' + nombre + ' el mes pasado']) + cobertura();
     }
 
+    /* ---------- "Mis intervenciones": cada interventor busca lo que ha hecho ---------- */
+    var CLAVE_YO = 'aiq_interventor', yo = '', pendienteYo = '';
+    try { yo = localStorage.getItem(CLAVE_YO) || ''; } catch (e) { }
+    var RE_MIO = /\b(mis|mias|yo|hice|he hecho|he realizado|mi historial|realice|he registrado|registre|atendi|he atendido)\b/;
+    function yoValido() { return interventores.some(function (x) { return x.nombre === yo; }) ? yo : ''; }
+    function elegirYo() {
+        var l = interventores.map(function (x) { return x.nombre; }).sort(function (a, c) { return a.localeCompare(c, 'es'); });
+        if (!l.length) return titulo('👤 Mis intervenciones') + '<p>Todavía no hay interventores cargados.</p>';
+        return titulo('👤 ¿Quién eres?') + '<p>Elige tu nombre. Se recordará en este equipo.</p><div class="aiq-chips">' +
+            l.map(function (n) { return '<button type="button" class="aiq-chip" data-yo="' + E(n) + '">' + E(n) + '</button>'; }).join('') + '</div>';
+    }
+    function interpretarMio(q, nq) {
+        if (!yoValido()) { pendienteYo = q; return { html: elegirYo() }; }
+        var per = parsePeriodo(nq), resto = per.resto;
+        var tokens = resto.split(/[^a-z0-9]+/).filter(function (t) { return t.length >= 3 && !STOP.has(t) && !RE_MIO.test(t); });
+        var mj = matchNombre(jovenes.map(function (j) { return j.nombre; }), tokens, resto);
+        if (mj.varios.length) return { html: titulo('¿A qué joven te refieres?') + chips(mj.varios.slice(0, 8).map(function (n) { return 'mis intervenciones con ' + n + (per.explicito ? ' ' + per.label : ''); })) };
+        var f = { interventor: yo, joven: mj.uno, tipo: matchTipo(resto, tokens),
+                  parametro: /\bindirect/.test(nq) ? 'indirecta' : /\bdirect/.test(nq) ? 'directa' : '',
+                  estado: /\bpendiente/.test(nq) ? 'pendiente' : '' };
+        var siempre = !per.explicito && (f.estado === 'pendiente' || f.joven || /(historial|historic|desde siempre|todas|todo)/.test(nq));
+        if (per.explicito) { f.desde = per.desde; f.hasta = per.hasta; f.label = per.label; f.explicito = true; }
+        else if (siempre) { f.desde = ''; f.hasta = ''; f.label = 'todo el historial'; f.todoHist = !f.estado; }
+        else { var cm = mesActual(), p = cm.split('-'); f.desde = cm + '-01'; f.hasta = cm + '-' + pad(ultDia(+p[0], +p[1])); f.label = nombreMes(cm); }
+        var intent = /(vencid|fuera de plazo|plazo|vence|urgent|atrasad)/.test(nq) ? 'plazos' : 'mias';
+        ctx = { intent: 'conteo', joven: f.joven, interventor: yo, tipo: f.tipo, parametro: f.parametro, estado: f.estado, per: per.explicito ? per : null };
+        return { f: f, intent: intent, nq: nq, q: q, joven: f.joven, per: per };
+    }
+    function iMias(f) {
+        var l = filtrar(intervenciones, f).sort(function (a, c) { return (c.fecha || '').localeCompare(a.fecha || ''); });
+        var h = titulo('👤 Intervenciones ' + descFiltros(f) + ' <span style="font-weight:400">· ' + E(f.label) + '</span>');
+        if (l.length) {
+            var lim = 20, todas = l.map(function (i) { return [fmt(i.fecha), E(i.joven), E(i.tipo) + ' <small>(' + (i.parametro === 'directa' ? 'dir.' : 'ind.') + ')</small>', i.estado === 'lista' ? '✔ Lista' : '⏳ Pendiente']; });
+            h += kpis(resumen(l), '<span class="aiq-kpi">' + plural(new Set(l.map(function (i) { return i.joven; })).size, 'joven', 'jóvenes') + '</span>') +
+                tabla(['Fecha', 'Joven', 'Tipo', 'Estado'], todas.slice(0, lim), [], todas, 'Mis intervenciones');
+            if (EXP) { var t = EXP.tablas[EXP.tablas.length - 1]; t.cab = CAB_DETALLE; t.filas = l.map(filaDetalle); }
+            if (l.length > lim) h += nota('Mostrando las ' + lim + ' más recientes de ' + l.length + ' (el Excel/PDF trae todas).');
+        } else h += '<p>No encontré intervenciones tuyas con esa búsqueda.</p>';
+        return h + chips(['mis intervenciones de hoy', 'mis intervenciones de esta semana', 'mis intervenciones de este mes', 'mis intervenciones del mes pasado', 'mi historial completo', 'mis pendientes']) +
+            '<div class="aiq-chips"><button type="button" class="aiq-chip" data-yo="">🔄 No soy ' + E(f.interventor) + '</button></div>' +
+            nota('También puedes buscar, por ejemplo: "mis intervenciones con [joven]" o "mis intervenciones indirectas en noviembre".') + cobertura();
+    }
+
     /* ---------- cerebro ---------- */
     function interpretar(q) {
         var nq = N(q).replace(/[¿?¡!,;:()"']/g, ' ').replace(/\s+/g, ' ').trim();
         if (!nq) return { html: iAyuda() };
         if (/^(ayuda|help|hola|buenas|que (puedes|sabes|haces)|como funcionas|opciones)/.test(nq) && nq.split(' ').length < 6) return { html: iAyuda() };
+
+        if (RE_MIO.test(nq)) return interpretarMio(q, nq);
 
         var per = parsePeriodo(nq), resto = per.resto;
         var tokens = resto.split(/[^a-z0-9]+/).filter(function (t) { return t.length >= 3 && !STOP.has(t); });
@@ -5773,6 +5932,7 @@ html.ap-dark .aiq-foot{ background:#1c1c1e; border-top-color:#3a3a3c; }
         var f = r.f;
         EXP = { titulo: '', tablas: [] };
         switch (r.intent) {
+            case 'mias': return iMias(f);
             case 'ayuda': return iAyuda();
             case 'feriados': return iFeriados();
             case 'flex': return iFlex(f);
@@ -5910,19 +6070,27 @@ html.ap-dark .aiq-foot{ background:#1c1c1e; border-top-color:#3a3a3c; }
         fab.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg>';
         panel = document.createElement('div'); panel.className = 'aiq-panel aiq';
         panel.innerHTML = '<div class="aiq-head"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg><div><b>Asistente Rápido LAE</b><small>Consulta los datos del programa al instante</small></div><span class="aiq-sp"></span><button type="button" data-act="clear">Limpiar</button><button type="button" data-act="close" aria-label="Cerrar">✖</button></div>' +
-            '<div class="aiq-body"></div><div class="aiq-foot"><input type="text" placeholder="Pregunta algo… ej: ¿quién no cumple este mes?" autocomplete="off"><button type="button" data-act="send">Enviar</button></div>';
+            '<div class="aiq-body"></div><div class="aiq-mias"><button type="button" data-act="mias">👤 Mis intervenciones</button></div><div class="aiq-foot"><input type="text" placeholder="Pregunta algo… ej: ¿quién no cumple este mes?" autocomplete="off"><button type="button" data-act="send">Enviar</button></div>';
         document.body.appendChild(fab); document.body.appendChild(panel);
         body = panel.querySelector('.aiq-body'); input = panel.querySelector('input');
-        function bienvenida() { addMsg('<p><b>Hola 👋</b> Soy el <b>Asistente Rápido LAE</b>. Respondo solo con los datos que ya están en este programa.</p>' + chips(['¿cuántas intervenciones directas hay este mes?', '¿cuántos jóvenes hay vigentes?', 'intervenciones de la semana pasada', 'flexibilizados este mes', 'ayuda']), 'aiq-b'); }
+        function bienvenida() { addMsg('<p><b>Hola 👋</b> Soy el <b>Asistente Rápido LAE</b>. Respondo solo con los datos que ya están en este programa.</p>' + chips(['mis intervenciones', '¿cuántas intervenciones directas hay este mes?', '¿cuántos jóvenes hay vigentes?', 'intervenciones de la semana pasada', 'flexibilizados este mes', 'ayuda']), 'aiq-b'); }
         fab.addEventListener('click', function () { panel.classList.toggle('open'); if (panel.classList.contains('open')) { if (!body.children.length) bienvenida(); input.focus(); } });
         panel.addEventListener('click', function (e) {
-            var c = e.target.closest('.aiq-chip'); if (c) { ask(c.getAttribute('data-q')); return; }
+            var c = e.target.closest('.aiq-chip');
+            if (c && c.hasAttribute('data-yo')) {
+                yo = c.getAttribute('data-yo');
+                try { localStorage.setItem(CLAVE_YO, yo); } catch (err) { }
+                if (!yo) { addMsg(elegirYo(), 'aiq-b'); return; }
+                var sig = pendienteYo || 'mis intervenciones'; pendienteYo = ''; ask(sig); return;
+            }
+            if (c) { ask(c.getAttribute('data-q')); return; }
             var x = e.target.closest('[data-exp]'); if (x) { exportar(x); return; }
             var a = e.target.closest('[data-act]'); if (!a) return;
             var act = a.getAttribute('data-act');
             if (act === 'close') panel.classList.remove('open');
             else if (act === 'clear') { body.innerHTML = ''; ctx = {}; bienvenida(); }
             else if (act === 'send') ask(input.value);
+            else if (act === 'mias') ask('mis intervenciones');
         });
         input.addEventListener('keydown', function (e) { if (e.key === 'Enter') ask(input.value); else if (e.key === 'Escape') panel.classList.remove('open'); });
     }
@@ -5938,5 +6106,59 @@ html.ap-dark .aiq-foot{ background:#1c1c1e; border-top-color:#3a3a3c; }
 })();
 </script>
 
+<style>
+/* ===== Clima de Valdivia junto al título ===== */
+.header h1{ flex:0 0 100% !important; }
+.hdr-corte{ flex:0 0 100%; height:0; margin-top:-14px; order:1; }
+.header .edit-title-btn, .header .sync-status, .header .error-message{ order:2; }
+.clima{ display:flex; align-items:center; gap:12px; padding:12px 18px; border-radius:24px; background:rgba(255,255,255,.6); color:#23233b; text-decoration:none; text-align:left; -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); box-shadow:0 8px 24px rgba(60,40,120,.12); }
+.clima[hidden]{ display:none; }
+.clima-ic{ font-size:2.6rem; line-height:1; } .clima-t{ font-size:2.4rem; font-weight:700; letter-spacing:-.04em; line-height:1; }
+.clima-d{ display:flex; flex-direction:column; font-size:.78rem; line-height:1.35; color:#55556d; } .clima-d b{ font-size:.92rem; color:#23233b; }
+html.ap-dark .clima{ background:rgba(255,255,255,.12); color:#f5f5f7; } html.ap-dark .clima-d{ color:#c7c7d6; } html.ap-dark .clima-d b{ color:#f5f5f7; }
+@media (max-width:760px){ .clima{ margin-left:0; padding:10px 16px; } .clima-ic{ font-size:2rem; } .clima-t{ font-size:1.8rem; } }
+/* Pantallas anchas: fijo a la derecha, sin mover el título del centro */
+@media (min-width:1200px){
+  .clima{ position:absolute; right:22px; top:50%; transform:translateY(-50%); display:grid; grid-template-columns:auto auto; justify-content:center; justify-items:center; align-items:center; gap:4px 8px; width:190px; padding:14px 12px; text-align:center; }
+  .clima-ic{ font-size:2.2rem; } .clima-t{ font-size:2.1rem; } .clima-d{ grid-column:1 / -1; font-size:.72rem; } .clima-d b{ font-size:.84rem; }
+}
+@media print{ .clima{ display:none !important; } }
+</style>
+<script>
+/* ===== Clima de Valdivia (Open-Meteo, sin clave). Se actualiza cada 30 minutos; si no hay internet, no se muestra. ===== */
+(function () {
+    var caja = document.getElementById('climaValdivia');
+    if (!caja) return;
+    var URL_CLIMA = 'https://api.open-meteo.com/v1/forecast?latitude=-39.8142&longitude=-73.2459&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=America%2FSantiago&forecast_days=1';
+    function estado(c, dia) {
+        if (c === 0) return [dia ? '☀️' : '🌙', 'Despejado'];
+        if (c <= 2) return [dia ? '🌤️' : '☁️', 'Parcialmente nublado'];
+        if (c === 3) return ['☁️', 'Nublado'];
+        if (c <= 48) return ['🌫️', 'Niebla'];
+        if (c <= 57) return ['🌦️', 'Llovizna'];
+        if (c <= 67) return ['🌧️', 'Lluvia'];
+        if (c <= 77) return ['🌨️', 'Nieve'];
+        if (c <= 82) return ['🌧️', 'Chubascos'];
+        if (c <= 86) return ['🌨️', 'Chubascos de nieve'];
+        return ['⛈️', 'Tormenta'];
+    }
+    var ultima = 0;
+    function cargar() {
+        fetch(URL_CLIMA).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }).then(function (d) {
+            var a = d.current, h = d.daily, e = estado(a.weather_code, a.is_day);
+            var n = function (v) { return Math.round(v) + '°'; };
+            var lluvia = h.precipitation_probability_max[0];
+            caja.innerHTML = '<span class="clima-ic">' + e[0] + '</span><span class="clima-t">' + n(a.temperature_2m) + '</span>' +
+                '<span class="clima-d"><b>' + e[1] + '</b><span>Valdivia · máx ' + n(h.temperature_2m_max[0]) + ' / mín ' + n(h.temperature_2m_min[0]) + '</span>' +
+                (lluvia == null ? '' : '<span>☔ Prob. de lluvia ' + Math.round(lluvia) + '%</span>') + '</span>';
+            caja.hidden = false;
+            ultima = Date.now();
+        }).catch(function () { if (Date.now() - ultima > 3600000) caja.hidden = true; });
+    }
+    cargar();
+    setInterval(cargar, 1800000);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden && Date.now() - ultima > 1800000) cargar(); });
+})();
+</script>
 </body>
 </html>
