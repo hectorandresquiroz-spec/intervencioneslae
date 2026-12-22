@@ -1898,9 +1898,19 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
                         <div id="panelJovenes" class="editor-panel active">
                             <div class="jov-head">
                                 <h4 style="margin:0;">Lista de Jóvenes</h4>
-                                <button class="btn-small" id="btnVerEgresados" style="background:#6c757d;" onclick="toggleVerEgresados()">🎓 Ver egresados (0)</button>
                             </div>
-                            <div class="item-list" id="listaJovenes"></div>
+                            <input type="search" id="filtroListaJovenes" placeholder="🔍 Buscar vigente o egresado..." autocomplete="off" oninput="actualizarListaJovenes()" style="width:100%;box-sizing:border-box;margin:8px 0 4px;">
+                            <div id="totalesJovenes" style="font-size:0.85em;font-weight:600;margin-bottom:6px;"></div>
+                            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px;">
+                                <div style="border-top:4px solid #28a745;padding-top:6px;min-width:0;">
+                                    <h4 id="tituloVigentes" style="margin:0 0 6px;color:#28a745;">✅ Vigentes</h4>
+                                    <div class="item-list" id="listaJovenes"></div>
+                                </div>
+                                <div style="border-top:4px solid #6c757d;padding-top:6px;min-width:0;">
+                                    <h4 id="tituloEgresados" style="margin:0 0 6px;color:#6c757d;">🎓 Egresados</h4>
+                                    <div class="item-list" id="listaEgresados"></div>
+                                </div>
+                            </div>
                             <div class="add-item-form">
                                 <input type="text" id="nuevoJoven" placeholder="Nombre del joven">
                                 <button class="btn-small" onclick="agregarJoven()">Agregar</button>
@@ -2830,15 +2840,20 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
         }
 
         // Funciones para jóvenes
-        let verEgresados = false;
         function actualizarListaJovenes() {
             const lista = document.getElementById('listaJovenes');
             const vigentes = ordenarPorNombre(jovenesVigentes());
             const egresados = ordenarPorNombre(jovenes.filter(j => j.archivado));
-            const btn = document.getElementById('btnVerEgresados');
-            if (btn) btn.textContent = verEgresados ? `🎓 Ocultar egresados (${egresados.length})` : `🎓 Ver egresados (${egresados.length})`;
 
-            let html = vigentes.map(j => `
+            // Buscador: sin distinguir tildes ni mayúsculas, y con las palabras en cualquier orden
+            const limpiar = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+            const palabras = limpiar(document.getElementById('filtroListaJovenes').value).split(/\s+/).filter(Boolean);
+            const coincide = j => palabras.every(p => limpiar(j.nombre).includes(p));
+            const vigVer = vigentes.filter(coincide), egrVer = egresados.filter(coincide);
+            document.getElementById('totalesJovenes').textContent = `Vigentes: ${vigentes.length} · Egresados: ${egresados.length}`
+                + (palabras.length ? ` — encontrados: ${vigVer.length} vigentes, ${egrVer.length} egresados` : '');
+
+            let html = vigVer.map(j => `
                 <div class="item">
                     <span class="item-nombre">${escHtml(j.nombre)}${j.sinContacto ? ' <small style="color:#fd7e14;">📵 sin contacto</small>' : ''}</span>
                     <div class="item-actions">
@@ -2846,8 +2861,7 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
                         <button class="delete-btn" onclick="eliminarJoven('${j.id}')">🗑️</button>
                     </div>
                 </div>`).join('');
-            if (verEgresados) {
-                html += egresados.map(j => `
+            const htmlEgr = egrVer.map(j => `
                 <div class="item egresado">
                     <span class="item-nombre">🎓 ${escHtml(j.nombre)}<span class="egreso-fecha">${j.egresoEn ? 'Egresó ' + formatearFechaMostrar(j.egresoEn) : ''}</span></span>
                     <div class="item-actions">
@@ -2855,10 +2869,11 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
                         <button class="delete-btn" onclick="eliminarJoven('${j.id}')">🗑️</button>
                     </div>
                 </div>`).join('');
-            }
-            lista.innerHTML = html || '<div class="no-data">No hay jóvenes vigentes</div>';
+            document.getElementById('tituloVigentes').textContent = `✅ Vigentes (${vigVer.length})`;
+            document.getElementById('tituloEgresados').textContent = `🎓 Egresados (${egrVer.length})`;
+            document.getElementById('listaEgresados').innerHTML = htmlEgr || `<div class="no-data">${palabras.length ? 'Sin coincidencias' : 'No hay egresados'}</div>`;
+            lista.innerHTML = html || (palabras.length ? '<div class="no-data">Ningún joven coincide con la búsqueda</div>' : '<div class="no-data">No hay jóvenes vigentes</div>');
         }
-        function toggleVerEgresados() { verEgresados = !verEgresados; actualizarListaJovenes(); }
 
         let egresoId = null;
         function abrirEgreso(id) {
@@ -4129,7 +4144,8 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
             const bTipo = mesTotal ? `<div class="dsh-tg">${gruposT.map(g => { const sub = g.filas.reduce((a, [, c]) => a + c, 0);
                 return `<div class="dsh-tgr dsh-tgr-${g.cls}"><div class="dsh-tgh"><span>${g.nom}</span><b>${sub}</b><small>${dshPct2(sub, mesTotal)} del mes</small></div>${g.filas.map(([t, c]) => `<div class="dsh-ti" style="height:${altoT}px;font-size:${Math.max(8, Math.min(11, altoT - 4))}px"><span title="${escHtml(t)}">${escHtml(t)}</span><div class="dsh-tb"><i style="width:${c / mxT * 100}%"></i></div><b>${c}</b><small>${dshPct2(c, mesTotal)}</small></div>`).join('') || '<div class="dsh-vacio">Sin intervenciones</div>'}</div>`; }).join('')}</div>` : '<div class="dsh-vacio">Sin intervenciones en el mes</div>';
             // Por joven: dos gráficos con el mismo diseño (total del mes y solo el período elegido)
-            const nombresJov = [...new Set([...D.porJoven.map(j => j.nombre), ...D.intsMes.map(i => i.joven)])];
+            const egresadosMes = jovenes.filter(j => j.archivado && egresoMesDe(j.nombre) === D.mes).map(j => j.nombre);
+            const nombresJov = [...new Set([...D.porJoven.map(j => j.nombre), ...D.intsMes.map(i => i.joven), ...egresadosMes])];
             const contarJov = lista => nombresJov.map(n => {
                 const propias = lista.filter(i => i.joven === n);
                 const d = propias.filter(i => i.parametro === 'directa').length;
@@ -4142,14 +4158,19 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
                 if (!lista.length) return '<div class="dsh-vacio">Sin jóvenes</div>';
                 const mx = Math.max(1, ...lista.map(j => j.total));
                 const fila = j => { const r = conMeta && resMapa.get(j.nombre); const m = r && r.tipo === 'incumple' ? ' ⛔' : r && r.tipo === 'riesgo' ? ' ⚠' : '';
-                    return `<div class="dsh-jr dsh-jb" style="height:${hJov}px;font-size:${Math.max(8, Math.min(11, hJov - 4))}px"><span title="${escHtml(j.nombre)}">${escHtml(j.nombre)}${m}</span><div class="dsh-bar"><i class="dsh-sd" style="width:${j.directas / mx * 100}%"></i><i class="dsh-si" style="width:${j.indirectas / mx * 100}%"></i></div><em class="dsh-nd">${j.directas}</em><em class="dsh-ni">${j.indirectas}</em><b>${j.total}</b></div>`; };
+                    return `<div class="dsh-jr dsh-jb" style="height:${hJov}px;font-size:${Math.max(8, Math.min(11, hJov - 4))}px"><span title="${escHtml(j.nombre)}">${escHtml(j.nombre)}${m}</span>${conMeta && egresadosMes.includes(j.nombre) ? `<small style="white-space:nowrap;font-weight:700;color:#6c757d">Egresado ${getJoven(j.nombre).egresoEn ? formatearFechaMostrar(getJoven(j.nombre).egresoEn.slice(0, 10)) : ''}</small>` : `<div class="dsh-bar"><i class="dsh-sd" style="width:${j.directas / mx * 100}%"></i><i class="dsh-si" style="width:${j.indirectas / mx * 100}%"></i></div>`}<em class="dsh-nd">${j.directas}</em><em class="dsh-ni">${j.indirectas}</em><b>${j.total}</b></div>`; };
                 return `<div class="dsh-jcols" style="grid-template-columns:repeat(${colsJ},1fr)">${Array.from({ length: colsJ }, (_, c) => `<div class="dsh-jc"><div class="dsh-jh dsh-jb"><span>Joven</span><span></span><span class="dsh-nd">Dir</span><span class="dsh-ni">Ind</span><span>Total</span></div>${lista.slice(c * perJ, (c + 1) * perJ).map(fila).join('')}</div>`).join('')}</div>`;
             };
-            const bJovMes = graficoJov(contarJov(D.intsMes), true);
-            const bJovPer = graficoJov(contarJov(D.ints), false);
+            // Total del mes: jóvenes vigentes + quien tenga intervenciones en el mes (misma base que "Sin intervenciones")
+            const bJovMes = graficoJov(contarJov(D.intsMes).filter(j => j.total > 0 || esVigenteInf(j.nombre) || egresadosMes.includes(j.nombre)), true);
+            // Quiénes quedan fuera del conteo de jóvenes, y por qué
+            const fueraConteo = [...new Set([...D.sinContacto, ...D.intsMes.map(i => i.joven)])].filter(n => !esVigenteInf(n) && !egresadosMes.includes(n)).sort(esAlf)
+                .map(n => `${escHtml(n)} (${!getJoven(n) ? 'no está en la lista de jóvenes' : esEgresado(n) ? 'egresado' : 'ingreso sin contacto'})`);
+            const notaFuera = fueraConteo.length ? `<div class="dsh-lg">No se cuentan como jóvenes vigentes en “Sin intervenciones”: ${fueraConteo.join(' · ')}</div>` : '';
+            const bJovPer = graficoJov(contarJov(D.ints).filter(j => j.total > 0 || !esEgresado(j.nombre)), false);
             const nomMesCorto = MESES[+D.mes.slice(5) - 1].toLowerCase();
             // Jóvenes sin intervenciones en el mes
-            const baseMes = resMes.filter(r => r.tipo !== 'egreso');
+            const baseMes = resMes.filter(r => r.tipo !== 'egreso' && esVigenteInf(r.nombre));
             const sinMesN = baseMes.filter(r => r.total === 0).map(r => r.nombre).sort(esAlf);
             const conMesN = baseMes.length - sinMesN.length;
             const colsS = sinMesN.length <= 12 ? 1 : 2;
@@ -4185,7 +4206,7 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
             <div class="dsh">
                 <div class="dsh-hd"><div><h2>Intervenciones por joven</h2><small>${escHtml(document.getElementById('programTitle').textContent)}</small></div>
                     <div style="text-align:right"><b>${D.desde === D.hasta ? formatearFechaMostrar(D.desde) : formatearFechaMostrar(D.desde) + ' al ' + formatearFechaMostrar(D.hasta)}</b><br><small>generado el ${formatearFechaMostrar(getFechaLocal())}</small></div></div>
-                <div class="dsh-t"><h4><span>Total general mes ${nomMesCorto}</span><span>Total: ${mesTotal} · Meta del mes: ${META_MENSUAL}</span></h4>${bJovMes}<div class="dsh-lg"><span><i class="dsh-sd"></i>Directas</span><span><i class="dsh-si"></i>Indirectas</span><span>⚠ en riesgo</span><span>⛔ incumple meta</span></div></div>
+                <div class="dsh-t"><h4><span>Total general mes ${nomMesCorto}</span><span>Total: ${mesTotal} · Meta del mes: ${META_MENSUAL}</span></h4>${bJovMes}<div class="dsh-lg"><span><i class="dsh-sd"></i>Directas</span><span><i class="dsh-si"></i>Indirectas</span><span>⚠ en riesgo</span><span>⛔ incumple meta</span></div>${notaFuera}</div>
                 <div class="dsh-t"><h4><span>Total período seleccionado · ${rangoCorto}</span><span>Total: ${total}</span></h4>${bJovPer}<div class="dsh-lg"><span><i class="dsh-sd"></i>Directas</span><span><i class="dsh-si"></i>Indirectas</span></div></div>
                 <div class="dsh-ft" style="margin-top:auto"><span>Directas: barra sólida · Indirectas: barra rayada · Se lee igual en blanco y negro</span><span>Página 2 de 2</span></div>
             </div></div>`;
