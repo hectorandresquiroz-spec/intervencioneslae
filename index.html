@@ -1902,12 +1902,12 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
                             <input type="search" id="filtroListaJovenes" placeholder="🔍 Buscar vigente o egresado..." autocomplete="off" oninput="actualizarListaJovenes()" style="width:100%;box-sizing:border-box;margin:8px 0 4px;">
                             <div id="totalesJovenes" style="font-size:0.85em;font-weight:600;margin-bottom:6px;"></div>
                             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px;">
-                                <div style="border-top:4px solid #28a745;padding-top:6px;min-width:0;">
-                                    <h4 id="tituloVigentes" style="margin:0 0 6px;color:#28a745;">✅ Vigentes</h4>
+                                <div class="jc-col">
+                                    <h4 id="tituloVigentes">✅ Vigentes</h4>
                                     <div class="item-list" id="listaJovenes"></div>
                                 </div>
-                                <div style="border-top:4px solid #6c757d;padding-top:6px;min-width:0;">
-                                    <h4 id="tituloEgresados" style="margin:0 0 6px;color:#6c757d;">🎓 Egresados</h4>
+                                <div class="jc-col egr">
+                                    <h4 id="tituloEgresados">🎓 Egresados</h4>
                                     <div class="item-list" id="listaEgresados"></div>
                                 </div>
                             </div>
@@ -2684,7 +2684,9 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
                 inputId: 'jovenSearchInput',
                 selectId: 'jovenSelect',
                 dropdownId: 'jovenDropdown',
-                obtenerItems: () => jovenesVigentes()
+                // Registro: vigentes + egresados del mes en curso (quedan intervenciones pendientes)
+                obtenerItems: () => jovenes.filter(j => !j.archivado || egresoEnCurso(j.nombre)),
+                etiqueta: j => j.archivado ? `${j.nombre} (egresado)` : j.nombre
             });
 
             // Buscar por joven (predictivo): sugiere mientras escribes y filtra panel y gráficos
@@ -2853,22 +2855,17 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
             document.getElementById('totalesJovenes').textContent = `Vigentes: ${vigentes.length} · Egresados: ${egresados.length}`
                 + (palabras.length ? ` — encontrados: ${vigVer.length} vigentes, ${egrVer.length} egresados` : '');
 
-            let html = vigVer.map(j => `
-                <div class="item">
-                    <span class="item-nombre">${escHtml(j.nombre)}${j.sinContacto ? ' <small style="color:#fd7e14;">📵 sin contacto</small>' : ''}</span>
-                    <div class="item-actions">
-                        <button class="btn-small" style="background:#764ba2;" title="Archivar (egreso)" onclick="abrirEgreso('${j.id}')">📦 Archivar</button>
-                        <button class="delete-btn" onclick="eliminarJoven('${j.id}')">🗑️</button>
-                    </div>
-                </div>`).join('');
-            const htmlEgr = egrVer.map(j => `
-                <div class="item egresado">
-                    <span class="item-nombre">🎓 ${escHtml(j.nombre)}<span class="egreso-fecha">${j.egresoEn ? 'Egresó ' + formatearFechaMostrar(j.egresoEn) : ''}</span></span>
-                    <div class="item-actions">
-                        <button class="btn-small" style="background:#28a745;" onclick="reactivarJoven('${j.id}')">↩️ Reactivar</button>
-                        <button class="delete-btn" onclick="eliminarJoven('${j.id}')">🗑️</button>
-                    </div>
-                </div>`).join('');
+            const iniciales = n => escHtml(String(n).trim().split(/\s+/).filter((_, k, a) => k === 0 || k === (a.length > 2 ? a.length - 2 : 1)).map(p => p[0]).join('').toUpperCase());
+            const tarjeta = (j, clase, detalle, boton) => `
+                <div class="item jc ${clase}">
+                    <span class="jc-av" aria-hidden="true">${iniciales(j.nombre)}</span>
+                    <span class="item-nombre">${escHtml(j.nombre)}${detalle}</span>
+                    <div class="item-actions">${boton}<button class="delete-btn" title="Eliminar" aria-label="Eliminar" onclick="eliminarJoven('${j.id}')">🗑️</button></div>
+                </div>`;
+            let html = vigVer.map(j => tarjeta(j, '', j.sinContacto ? '<small class="jc-chip jc-sc">📵 Sin contacto</small>' : '',
+                `<button class="jc-btn" title="Archivar (egreso)" onclick="abrirEgreso('${j.id}')">📦 Archivar</button>`)).join('');
+            const htmlEgr = egrVer.map(j => tarjeta(j, 'egresado', j.egresoEn ? `<small class="jc-chip">Egresó ${formatearFechaMostrar(j.egresoEn)}</small>` : '',
+                `<button class="jc-btn" onclick="reactivarJoven('${j.id}')">↩️ Reactivar</button>`)).join('');
             document.getElementById('tituloVigentes').textContent = `✅ Vigentes (${vigVer.length})`;
             document.getElementById('tituloEgresados').textContent = `🎓 Egresados (${egrVer.length})`;
             document.getElementById('listaEgresados').innerHTML = htmlEgr || `<div class="no-data">${palabras.length ? 'Sin coincidencias' : 'No hay egresados'}</div>`;
@@ -3174,7 +3171,7 @@ html.ap-dark .modal-overlay{ background:rgba(0,0,0,.55) !important; }
 
             const jovenSelect = document.getElementById('jovenSelect');
             jovenSelect.innerHTML = '<option value="">Seleccionar...</option>' + 
-                jovenesOrdenados.map(j => `<option value="${j.nombre}">${j.nombre}</option>`).join('');
+                ordenarPorNombre(jovenes.filter(j => !j.archivado || egresoEnCurso(j.nombre))).map(j => `<option value="${j.nombre}">${j.nombre}</option>`).join('');
 
             const interventorSelect = document.getElementById('interventorSelect');
             interventorSelect.innerHTML = interventoresOrdenados.map(i => `<option value="${i.nombre}">${i.nombre}</option>`).join('');
@@ -5424,6 +5421,21 @@ button.hoy-btn[aria-expanded="true"]{ box-shadow:inset 0 0 0 2px currentColor; }
   #modalInforme .dsh-jr .dsh-bar{ max-height:12px; }
   #modalInforme .dsh-hb{ height:19px !important; font-size:11.5px !important; }
 }
+/* Lista de Jóvenes: tarjetas */
+#panelJovenes .jc-col{ min-width:0; padding:10px; border-radius:18px; background:#eefaf3; }
+#panelJovenes .jc-col.egr{ background:#f1f2f8; }
+#panelJovenes .jc-col h4{ margin:2px 4px 10px; font-size:14px; font-weight:800; color:#0f6b3c; }
+#panelJovenes .jc-col.egr h4{ color:#4a4f73; }
+#panelJovenes .jc{ display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; margin:0 0 8px; padding:10px; border:0; border-radius:14px; background:#fff; color:#14213d; box-shadow:0 2px 8px #14213d14; }
+#panelJovenes .jc-av{ flex:none; width:36px; height:36px; border-radius:50%; display:grid; place-items:center; font-size:12px; font-weight:800; color:#fff; background:linear-gradient(135deg,#0f9d58,#0b7a8f); }
+#panelJovenes .jc.egresado .jc-av{ background:linear-gradient(135deg,#6b7199,#474c70); }
+#panelJovenes .jc .item-nombre{ flex:1 1 130px; min-width:0; font-weight:600; line-height:1.3; color:#14213d; overflow-wrap:anywhere; }
+#panelJovenes .jc-chip{ display:block; width:fit-content; margin-top:3px; padding:1px 8px; border-radius:20px; font-size:11px; font-weight:600; background:#e9ebf5; color:#4a4f73; }
+#panelJovenes .jc-sc{ background:#fff0e0; color:#a04f00; }
+#panelJovenes .jc .item-actions{ display:flex; gap:6px; margin-left:auto; }
+#panelJovenes .jc-btn, #panelJovenes .jc .delete-btn{ margin:0; padding:6px 10px; border:0; border-radius:10px; font-size:12px; font-weight:700; cursor:pointer; background:#eef0f8; color:#2b1a66; }
+#panelJovenes .jc .delete-btn{ background:#ffecef; }
+#filtroListaJovenes{ padding:11px 16px; border:2px solid #d9ddee; border-radius:999px; font-size:14px; }
 </style>
 
 <script>
